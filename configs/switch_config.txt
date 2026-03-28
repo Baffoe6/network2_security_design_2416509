@@ -1,0 +1,207 @@
+! ============================================================
+! DEVICE    : Switch S1 (Cisco Catalyst 2960)
+! PROJECT   : Network Security Design – Student ID 2416509
+! COURSE    : Cisco Networking Academy – Getting Started with
+!             Cisco Packet Tracer
+! DATE      : 2026-03-28
+! AUTHOR    : Baffoe (Student ID: 2416509)
+! ============================================================
+!
+! ── STEP 0 : INITIALISATION ────────────────────────────────
+! Wipe any previous configuration (VLAN database first, then
+! startup-config) and reload for a clean base state.
+!
+enable
+! Delete the VLAN database stored in Flash (Catalyst-specific)
+delete flash:vlan.dat
+! (confirm: yes)
+erase startup-config
+! (confirm: yes)
+reload
+! (confirm: yes – switch will reboot)
+
+! ── STEP 1 : GLOBAL SETTINGS ───────────────────────────────
+
+configure terminal
+
+! Assign a meaningful hostname to distinguish this switch in
+! management consoles, SNMP traps, and SSH prompts.
+hostname S1
+
+! Prevent the switch from freezing on mistyped commands while
+! it attempts DNS resolution.
+no ip domain-lookup
+
+! ── STEP 2 : PASSWORD HARDENING ────────────────────────────
+
+! Set a strong MD5-hashed privileged-EXEC secret.
+! 'enable secret' stores a non-reversible hash; always prefer
+! it over the legacy 'enable password' command.
+enable secret Str0ng#Enable!99
+
+! Require a minimum of 12 characters for all configured passwords.
+security passwords min-length 12
+
+! Encrypt all plaintext Type-0 passwords in the running config
+! (Type-7 encryption). Works in conjunction with 'enable secret'
+! to ensure the config contains no visible credentials.
+service password-encryption
+
+! ── STEP 3 : LOCAL USER ACCOUNT ────────────────────────────
+
+! Define a local admin account used for SSH login-local.
+! 'privilege 15' grants immediate privileged-EXEC access upon
+! successful authentication, removing the need for 'enable'.
+username admin privilege 15 secret Admin@Secure#2509
+
+! ── STEP 4 : CONSOLE LINE SECURITY ────────────────────────
+
+line console 0
+ ! Authenticate against the local user database (not VTY password).
+ login local
+ ! Auto-close idle console sessions after 5 minutes.
+ ! Prevents unattended physical access to a logged-in console.
+ exec-timeout 5 0
+ ! Keep syslog messages from interrupting typed commands.
+ logging synchronous
+exit
+
+! ── STEP 5 : VTY (REMOTE) LINE SECURITY ───────────────────
+
+line vty 0 15
+ ! SSH only – Telnet is a cleartext protocol and must be disabled.
+ ! Any eavesdropper on the management VLAN can capture Telnet sessions.
+ transport input ssh
+ ! Local database authentication for all remote sessions.
+ login local
+ ! Disconnect idle SSH sessions after 5 minutes.
+ exec-timeout 5 0
+ logging synchronous
+exit
+
+! ── STEP 6 : LEGAL WARNING BANNER ─────────────────────────
+
+banner motd ^
+*******************************************************************
+*       AUTHORISED ACCESS ONLY – UNIVERSITY SECURE LAB S1        *
+*  This system is restricted to authorised users only.            *
+*  Unauthorised access is prohibited and will be prosecuted.      *
+*  All sessions are monitored and recorded.                       *
+*  Student Project – Network Security Design (ID: 2416509)        *
+*******************************************************************
+^
+
+! ── STEP 7 : SSH CONFIGURATION ─────────────────────────────
+
+! Domain name is mandatory before generating the RSA key pair.
+ip domain-name securelab.local
+
+! Generate a 2048-bit RSA key – required for SSHv2.
+! Packet Tracer may only support 1024 bits; use the maximum
+! available.  In a production environment 2048+ is mandatory.
+crypto key generate rsa modulus 2048
+
+! Enforce SSH version 2 only (version 1 has known weaknesses).
+ip ssh version 2
+
+! Limit authentication window to 60 seconds.
+ip ssh time-out 60
+
+! Three failed attempts before the session is dropped.
+ip ssh authentication-retries 3
+
+! ── STEP 8 : MANAGEMENT VLAN INTERFACE ────────────────────
+
+! VLAN 1 is the default management VLAN.  Assign an IP address
+! so that the switch can be reached for remote management via SSH.
+interface Vlan1
+ description ** Management Interface – 192.168.1.0/24 **
+ ip address 192.168.1.11 255.255.255.0
+ ! Activate the VLAN interface.
+ no shutdown
+exit
+
+! ── STEP 9 : DEFAULT GATEWAY ───────────────────────────────
+
+! Required for the switch to communicate with hosts outside its
+! local subnet (e.g., for remote SSH management from other VLANs
+! or networks in a real deployment).
+ip default-gateway 192.168.1.1
+
+! ── STEP 10 : DISABLE UNUSED ACCESS PORTS ─────────────────
+
+! Best practice: shut down all ports that are not in active use.
+! An open but unused port is a potential entry point for:
+!   – Rogue device connection
+!   – 802.1Q VLAN hopping attacks
+!   – Spanning Tree topology manipulation
+!
+! Port Fa0/1 is assumed to be connected to Router R1 – leave UP.
+! Ports Fa0/2 through Fa0/24 and Gi0/1-Gi0/2 are unused.
+
+interface range FastEthernet0/2 - 24
+ description ** UNUSED PORT – ADMINISTRATIVELY DISABLED **
+ ! Place unused ports in a dedicated "black hole" VLAN for
+ ! defence in depth (separate from all active VLANs).
+ switchport mode access
+ ! NOTE: In Packet Tracer, VLAN 999 must be created first:
+ !   vlan 999
+ !   name UNUSED_BLACKHOLE
+ !   exit
+ ! Uncomment below line if VLAN 999 has been created:
+ ! switchport access vlan 999
+ shutdown
+exit
+
+interface range GigabitEthernet0/1 - 2
+ description ** UNUSED UPLINK – ADMINISTRATIVELY DISABLED **
+ shutdown
+exit
+
+! ── STEP 11 : ACTIVE PORT HARDENING ──────────────────────
+
+! Harden the active access port (connected to PC1).  
+! Port security limits the number of MAC addresses that can be
+! learned on the interface, preventing CAM table overflow
+! (MAC flooding) attacks.
+interface FastEthernet0/1
+ description ** Access Port – PC1 (192.168.1.3) **
+ switchport mode access
+ switchport access vlan 1
+ ! Enable port security on this access port.
+ switchport port-security
+ ! Allow only 1 MAC address on this port.
+ switchport port-security maximum 1
+ ! If a violation occurs: disable the port (err-disable state)
+ ! and generate a syslog alert. This is the most secure action.
+ switchport port-security violation shutdown
+ ! Dynamically learn and sticky-store the connected MAC address
+ ! in the running config (persists across reboots when saved).
+ switchport port-security mac-address sticky
+ ! Disable DTP (Dynamic Trunking Protocol) negotiation.
+ ! An attacker could use DTP frames to negotiate a trunk and
+ ! gain access to all VLANs.
+ switchport nonegotiate
+ no shutdown
+exit
+
+! ── STEP 12 : SAVE CONFIGURATION ─────────────────────────
+
+! Persist the configuration to NVRAM.
+end
+write memory
+! Equivalent: copy running-config startup-config
+
+! ── VERIFICATION COMMANDS (run in privileged EXEC) ─────────
+!
+!  show running-config                  – review full config
+!  show interfaces status               – port up/down summary
+!  show ip interface brief              – VLAN interface state
+!  show ip ssh                          – SSH version / status
+!  show port-security interface fa0/1   – port security status
+!  show mac address-table               – learned MAC addresses
+!  show vlan brief                      – VLAN membership
+!
+! ============================================================
+! END OF S1 CONFIGURATION
+! ============================================================

@@ -1,0 +1,12 @@
+# Ignore OS artifacts
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Ignore temporary editor files
+*.swp
+*.swo
+*~
+
+# Ignore Packet Tracer lock files
+*.pkt.lock

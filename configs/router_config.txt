@@ -1,0 +1,155 @@
+! ============================================================
+! DEVICE    : Router R1 (Cisco 1941 / 2911)
+! PROJECT   : Network Security Design – Student ID 2416509
+! COURSE    : Cisco Networking Academy – Getting Started with
+!             Cisco Packet Tracer
+! DATE      : 2026-03-28
+! AUTHOR    : Baffoe (Student ID: 2416509)
+! ============================================================
+!
+! ── STEP 0 : INITIALISATION ────────────────────────────────
+! Enter privileged EXEC mode, erase any stored config, and
+! reload so we start from a known-clean state.
+!
+enable
+erase startup-config
+! (confirm: yes)
+reload
+! (confirm: yes – router will reboot)
+
+! ── STEP 1 : GLOBAL SETTINGS ───────────────────────────────
+
+configure terminal
+
+! Set a meaningful hostname to identify this device in logs
+! and SSH prompts.
+hostname R1
+
+! Prevent the router from wasting time trying to resolve
+! mistyped commands as DNS hostnames (common annoyance in labs).
+no ip domain-lookup
+
+! ── STEP 2 : PASSWORD HARDENING ────────────────────────────
+
+! Set the privileged-EXEC (enable) secret using a strong
+! MD5-hashed password.  Never use 'enable password' (plaintext).
+enable secret Str0ng#Enable!99
+
+! Enforce a minimum password length of 12 characters for all
+! future passwords configured on this device.
+security passwords min-length 12
+
+! Encrypt ALL plaintext passwords stored in the running config
+! (Type-7 Vigenere).  Combined with 'enable secret' this ensures
+! no credential appears in plaintext in 'show running-config'.
+service password-encryption
+
+! ── STEP 3 : LOCAL USER ACCOUNT ────────────────────────────
+
+! Create a local admin account with a Type-5 secret hash.
+! This account is used for SSH login-local authentication.
+! Use a strong, complex password in production.
+username admin privilege 15 secret Admin@Secure#2509
+
+! ── STEP 4 : CONSOLE LINE SECURITY ────────────────────────
+
+line console 0
+ ! Require authentication against the local user database.
+ login local
+ ! Auto-disconnect idle console sessions after 5 minutes to
+ ! prevent unattended physical access.
+ exec-timeout 5 0
+ ! Ensure long output doesn't wrap mid-line in the console.
+ logging synchronous
+exit
+
+! ── STEP 5 : VTY (REMOTE) LINE SECURITY ───────────────────
+
+line vty 0 15
+ ! CRITICAL: Accept ONLY SSH – completely disable Telnet.
+ ! Telnet transmits all data (including passwords) in plaintext.
+ transport input ssh
+ ! Authenticate via local username/password database.
+ login local
+ ! Disconnect idle remote sessions after 5 minutes.
+ exec-timeout 5 0
+ ! Synchronise log messages so they don't corrupt typed commands.
+ logging synchronous
+exit
+
+! ── STEP 6 : LEGAL WARNING BANNER ─────────────────────────
+
+! A legally defensible MOTD banner displayed before login.
+! Required by many organisational security policies and provides
+! grounds for prosecution of unauthorised access.
+banner motd ^
+*******************************************************************
+*       AUTHORISED ACCESS ONLY – UNIVERSITY SECURE LAB R1        *
+*  Unauthorised access or use of this system is strictly          *
+*  prohibited and may be subject to criminal prosecution.         *
+*  All activity is monitored and logged.                          *
+*  Student Project – Network Security Design (ID: 2416509)        *
+*******************************************************************
+^
+
+! ── STEP 7 : SSH CONFIGURATION ─────────────────────────────
+
+! SSH requires a domain name to generate the RSA key pair.
+ip domain-name securelab.local
+
+! Generate a 2048-bit RSA key pair.  Key size >= 2048 is
+! required for SSHv2 and is a modern security baseline.
+crypto key generate rsa modulus 2048
+
+! Force SSHv2 only – SSHv1 has known cryptographic weaknesses.
+ip ssh version 2
+
+! Set SSH authentication timeout to 60 seconds (default 120).
+ip ssh time-out 60
+
+! Lock out after 3 consecutive failed authentication attempts.
+! Combined with login block-for this mitigates brute-force attacks.
+ip ssh authentication-retries 3
+
+! ── STEP 8 : BRUTE-FORCE LOGIN PROTECTION ─────────────────
+
+! Block all login attempts for 120 seconds if 3 failed attempts
+! occur within any 60-second window.  This provides rate-limiting
+! against automated password-spraying attacks.
+login block-for 120 attempts 3 within 60
+
+! ── STEP 9 : INTERFACE CONFIGURATION ──────────────────────
+
+! GigabitEthernet 0/0 – LAN-facing interface
+interface GigabitEthernet0/0
+ description ** LAN Segment – 192.168.1.0/24 **
+ ip address 192.168.1.1 255.255.255.0
+ ! Bring the interface UP (default is administratively down).
+ no shutdown
+exit
+
+! GigabitEthernet 0/1 – unused; shut down immediately to
+! eliminate an active but unmonitored attack surface.
+interface GigabitEthernet0/1
+ description ** UNUSED – ADMINISTRATIVELY DISABLED **
+ shutdown
+exit
+
+! ── STEP 10 : SAVE CONFIGURATION ──────────────────────────
+
+! Write the running configuration to NVRAM so it survives reboots.
+end
+write memory
+! Equivalent: copy running-config startup-config
+
+! ── VERIFICATION COMMANDS (run in privileged EXEC) ─────────
+!
+!  show running-config            – review full config
+!  show ip interface brief        – confirm interface states
+!  show ip ssh                    – confirm SSH version / status
+!  show users                     – view active sessions
+!  show login                     – view login block status
+!
+! ============================================================
+! END OF R1 CONFIGURATION
+! ============================================================
